@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {checkFile, fitSize, MAX_FILE, MAX_SIDE} from '../public/upload.js';
+import * as upload from '../public/upload.js';
+import {readFileSync} from 'node:fs';
 
 test('an image file under the limit is accepted', () => {
   assert.deepEqual(checkFile({type: 'image/png', size: 1000}), {ok: true});
@@ -36,4 +38,16 @@ test('a small photo is never scaled up', () => {
 
 test('extreme ratios never produce a zero-size side', () => {
   assert.deepEqual(fitSize(10000, 2), [1600, 1]);
+});
+
+test('hiding the page stops only a running or starting camera, never a photo analysis', () => {
+  assert.equal(typeof upload.shouldStopOnHide, 'function');
+  assert.equal(upload.shouldStopOnHide(true, false), false);
+  assert.equal(upload.shouldStopOnHide(true, true), true);
+  assert.equal(upload.shouldStopOnHide(false, true), false);
+});
+
+test('the hidden guide stays hidden even though #guide sets display', () => {
+  const css = readFileSync(new URL('../public/style.css', import.meta.url), 'utf8');
+  assert.match(css, /#guide\[hidden\]\s*\{\s*display:\s*none/);
 });

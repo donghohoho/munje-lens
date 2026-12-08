@@ -1,6 +1,6 @@
 import {STABLE_MS,changed,crop,fingerprint} from './vision.js';
 import {remember,recall,retryDelay} from './history.js';
-import {checkFile,fitSize} from './upload.js';
+import {checkFile,fitSize,shouldStopOnHide} from './upload.js';
 const el=id=>document.getElementById(id);
 const video=document.querySelector('video'), guide=el('guide'), start=el('start'), stop=el('stop'), retry=el('retry'), upload=el('upload'), file=el('file'), preview=el('preview');
 const labels={answer:'답',summary:'요약',guide:'촬영 안내'};
@@ -128,4 +128,4 @@ async function onFile(){
 upload.onclick=()=>file.click();file.onchange=onFile;
 start.onclick=openCamera;stop.onclick=shutdown;retry.onclick=()=>action?.();
 window.addEventListener('pagehide',shutdown);
-document.addEventListener('visibilitychange',()=>{if(document.hidden)shutdown();});
+document.addEventListener('visibilitychange',()=>{if(shouldStopOnHide(document.hidden,Boolean(stream)||starting))shutdown();});

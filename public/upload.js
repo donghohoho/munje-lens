@@ -13,3 +13,8 @@ export function fitSize(width, height, max = MAX_SIDE) {
   const scale = Math.min(1, max / Math.max(width, height));
   return [Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale))];
 }
+
+// Hiding the page must release the camera, but must not discard a photo result.
+export function shouldStopOnHide(hidden, cameraActive) {
+  return hidden && cameraActive;
+}
