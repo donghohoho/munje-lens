@@ -14,7 +14,7 @@ function setup(analyze) {
 }
 
 test('metrics start at zero', () => {
-  assert.deepEqual(createMetrics(), {requests: 0, rejected: 0, llmCalls: 0, llmFailures: 0, discarded: 0, fallbacks: 0, reasons: {}});
+  assert.deepEqual(createMetrics(), {requests: 0, rejected: 0, limited: 0, llmCalls: 0, llmFailures: 0, discarded: 0, fallbacks: 0, reasons: {}});
 });
 
 test('a successful analysis returns 200 with source llm', async () => {
