@@ -89,3 +89,10 @@ test('malformed base64 is rejected with 400 before any LLM call (review: correct
   assert.equal(calls.length, 0);
   assert.equal((await service.handle({image: 'data:image/jpeg;base64,/9j/AA=='})).status, 200);
 });
+
+test('a truncated reply counts as discarded', async () => {
+  const {service, metrics} = setup(() => { throw new LlmError('truncated'); });
+  assert.deepEqual((await service.handle({image: IMAGE})).body, FALLBACK);
+  assert.equal(metrics.discarded, 1);
+  assert.equal(metrics.reasons.truncated, 1);
+});

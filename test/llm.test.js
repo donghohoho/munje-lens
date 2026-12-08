@@ -70,3 +70,16 @@ test('the API key never appears in the error message', async () => {
   const {send} = fakeSend(new Error('401 for key sk-secret-123'));
   await assert.rejects(analyzeImage(IMAGE, {apiKey: 'sk-secret-123', send}), e => !String(e.message).includes('sk-secret-123') && !String(e.stack).includes('sk-secret-123'));
 });
+
+test('a reply cut off by max_tokens is not retried and fails as truncated', async () => {
+  const calls = [];
+  const send = async req => { calls.push(req); return {model: 'm', text: '{"kind":"answer","titleLine":"9', stopReason: 'max_tokens'}; };
+  await assert.rejects(analyzeImage(IMAGE, {apiKey: 'k', send}), e => e.reason === 'truncated');
+  assert.equal(calls.length, 1);
+});
+
+test('the real request allows enough output for long math solutions', async () => {
+  const {MAX_TOKENS, TIMEOUT_MS} = await import('../lib/llm.js');
+  assert.ok(MAX_TOKENS >= 4096);
+  assert.ok(TIMEOUT_MS >= 40000 && TIMEOUT_MS <= 55000);
+});
