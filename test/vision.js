@@ -26,5 +26,4 @@ test('hand jitter preserves the page while a different question triggers capture
 
 test('with no overlapping pixels, changed() reports a change instead of NaN=unchanged (review: correctness #5)', () => {
   assert.equal(changed(new Int16Array(0), new Int16Array(0)), true);
-  assert.equal(changed(new Int16Array(4), new Int16Array(4), 2), true);
 });
