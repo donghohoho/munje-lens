@@ -50,3 +50,18 @@ test('with the real fingerprint, brighter light on the same page still matches',
   const brighter = pixels.map(v => Math.min(255, v + 10));
   assert.deepEqual(recall(h, fingerprint(brighter)), answer(9));
 });
+
+import {retryDelay, RETRY_MS} from '../public/history.js';
+
+test('a fallback or guide result is retried after RETRY_MS (review: correctness #3)', () => {
+  assert.equal(retryDelay({kind: 'guide', titleLine: '잠시 후 다시 비춰 주세요', explanation: '', source: 'fallback'}), RETRY_MS);
+  assert.equal(retryDelay({kind: 'guide', titleLine: '더 가까이', explanation: '', source: 'llm'}), RETRY_MS);
+  assert.ok(RETRY_MS >= 2000 && RETRY_MS <= 5000);
+});
+
+test('a real answer, summary or saved answer is held (no retry)', () => {
+  assert.equal(retryDelay(answer(1)), null);
+  assert.equal(retryDelay({kind: 'summary', titleLine: 's', explanation: '', source: 'llm'}), null);
+  assert.equal(retryDelay({...answer(1), cached: true}), null);
+  assert.equal(retryDelay(undefined), null);
+});
