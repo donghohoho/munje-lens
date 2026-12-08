@@ -80,3 +80,12 @@ test('the fallback object cannot be mutated by a caller', async () => {
   r.body.titleLine = 'changed';
   assert.equal(FALLBACK.titleLine, '잠시 후 다시 비춰 주세요');
 });
+
+test('malformed base64 is rejected with 400 before any LLM call (review: correctness #4)', async () => {
+  const {service, calls} = setup(() => ({kind: 'answer', titleLine: '1', explanation: '', model: 'm'}));
+  for (const image of ['data:image/jpeg;base64,/9j/=', 'data:image/jpeg;base64,/9j/A=AA', 'data:image/jpeg;base64,/9j/AAA']) {
+    assert.equal((await service.handle({image})).status, 400, image);
+  }
+  assert.equal(calls.length, 0);
+  assert.equal((await service.handle({image: 'data:image/jpeg;base64,/9j/AA=='})).status, 200);
+});
