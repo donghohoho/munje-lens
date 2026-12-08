@@ -1,0 +1,92 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # 1) Gate: everything else needs this. No API key here; tests never call the LLM.
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm test
+
+  # 2) Build the Docker image and push it to Docker Hub.
+  build:
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          build-args: GIT_SHA=${{ github.sha }}
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/munje-lens:${{ github.sha }}
+            ${{ secrets.DOCKERHUB_USERNAME }}/munje-lens:latest
+
+  # 3) Replace the container on the self-hosted runner, check /health, roll back on failure.
+  deploy:
+    needs: build
+    runs-on: self-hosted
+    env:
+      IMAGE: ${{ secrets.DOCKERHUB_USERNAME }}/munje-lens:${{ github.sha }}
+      SHA: ${{ github.sha }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+    steps:
+      - name: Deploy with health check and rollback
+        shell: bash
+        run: |
+          set -u
+          PREV=$(docker inspect --format '{{.Config.Image}}' munje-lens 2>/dev/null || true)
+          echo "previous image: ${PREV:-none}"
+          docker pull "$IMAGE"
+          docker rm -f munje-lens >/dev/null 2>&1 || true
+          start() { docker run -d --name munje-lens --restart unless-stopped -p 3000:3000 -e ANTHROPIC_API_KEY "$1" >/dev/null; }
+          start "$IMAGE"
+          for i in $(seq 1 20); do
+            BODY=$(curl -fs http://localhost:3000/health || true)
+            if echo "$BODY" | grep -q "\"version\":\"$SHA\"" && echo "$BODY" | grep -q '"status":"ok"'; then
+              echo "healthy: $BODY"; exit 0
+            fi
+            sleep 3
+          done
+          echo "::error::/health did not report $SHA, rolling back"
+          docker logs --tail 50 munje-lens || true
+          docker rm -f munje-lens >/dev/null 2>&1 || true
+          if [ -n "$PREV" ]; then start "$PREV"; echo "rolled back to $PREV"; fi
+          exit 1
+
+  # 4) Same gate for the HTTPS deployment used on phones.
+  vercel:
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    env:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy to Vercel (production)
+        run: |
+          if [ -z "$VERCEL_TOKEN" ]; then echo "VERCEL_TOKEN not set, skipping"; exit 0; fi
+          npx --yes vercel@latest pull --yes --environment=production --token="$VERCEL_TOKEN"
+          npx --yes vercel@latest deploy --prod --env GIT_SHA="$GITHUB_SHA" --token="$VERCEL_TOKEN"
