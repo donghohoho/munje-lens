@@ -42,6 +42,7 @@ export function changed(a,b,width=120){
       count++;
     }
   }
+  if(!count)return true;
   return total/count>12||edges/count>.065;
 }
 export function crop(videoW,videoH,screen,guide){

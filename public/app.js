@@ -1,4 +1,5 @@
 import {STABLE_MS,changed,crop,fingerprint} from './vision.js';
+import {remember,recall,retryDelay} from './history.js';
 const el=id=>document.getElementById(id);
 const video=document.querySelector('video'), guide=el('guide'), start=el('start'), stop=el('stop'), retry=el('retry');
 const labels={answer:'답',summary:'요약',guide:'촬영 안내'};
@@ -6,7 +7,7 @@ const sample=document.createElement('canvas');
 sample.width=120;sample.height=90;
 const ctx=sample.getContext('2d',{willReadFrequently:true});
 ctx.imageSmoothingQuality='high';
-let missedFrame=false;
+let missedFrame=false,history=[];
 let session=0,stream,timer,anchor,stableSince,last,pending,starting=false,action;
 function status(text){if(el('status').textContent!==text)el('status').textContent=text;}
 function card(label,title,detail='',again=null){
@@ -49,6 +50,7 @@ function signature(box){
 function tick(){
   if(pending||video.readyState<2||!video.videoWidth)return;
   const box=region(),current=signature(box),now=performance.now();
+  if(last?.retryAt&&now>=last.retryAt)last=null;
   if(changed(anchor,current)){
     if(anchor && !missedFrame){missedFrame=true;return;}
     missedFrame=false;
@@ -62,7 +64,7 @@ function tick(){
   if(now-stableSince>=STABLE_MS)analyze(box,current);
 }
 function restore(){
-  if(last.data){card(labels[last.data.kind],last.data.titleLine,last.data.explanation);status('읽기 완료');}
+  if(last.data){card(last.data.cached?'저장된 답':labels[last.data.kind],last.data.titleLine,last.data.explanation);status('읽기 완료');}
   else if(last.error){card('분석 안내','분석을 완료하지 못했어요',last.error,()=>{last=null;waiting();});status('다시 시도 가능');}
 }
 async function analyze(box,frame){
@@ -74,7 +76,9 @@ async function analyze(box,frame){
     photo.getContext('2d').drawImage(video,...box,0,0,photo.width,photo.height);
     const response=await fetch('/api/analyze',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({image:photo.toDataURL('image/jpeg',.85)})});
     const data=await response.json();if(!response.ok)throw Error(data.error||'잠시 후 다시 시도해 주세요.');
-    entry.data=data;
+    if(data.source==='fallback'){const saved=recall(history,frame);entry.data=saved?{...saved,cached:true}:data;}
+    else{history=remember(history,frame,data);entry.data=data;}
+    const delay=retryDelay(entry.data);if(delay!==null)entry.retryAt=performance.now()+delay;
   }catch(e){entry.error=e instanceof TypeError?'인터넷 연결을 확인하고 다시 시도해 주세요.':e.message;}
   finally{
     pending=false;

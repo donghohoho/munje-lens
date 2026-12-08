@@ -1,0 +1,123 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # 1) Gate: everything else needs this. No API key here; tests never call the LLM.
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm test
+
+  # 2) Build the Docker image (amd64 + arm64 for an Apple Silicon runner) and push it.
+  build:
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          platforms: linux/amd64,linux/arm64
+          build-args: GIT_SHA=${{ github.sha }}
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/munje-lens:${{ github.sha }}
+            ${{ secrets.DOCKERHUB_USERNAME }}/munje-lens:latest
+
+  # 3) Replace the container on the self-hosted runner, check /health, roll back on failure.
+  deploy:
+    needs: build
+    runs-on: [self-hosted, macOS]
+    env:
+      IMAGE: ${{ secrets.DOCKERHUB_USERNAME }}/munje-lens:${{ github.sha }}
+      SHA: ${{ github.sha }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      HOST_PORT: "3000"
+    steps:
+      - name: Preflight
+        shell: bash
+        run: |
+          export PATH="/usr/local/bin:/opt/homebrew/bin:$HOME/.docker/bin:$PATH"
+          echo "PATH=$PATH" >> "$GITHUB_ENV"
+          docker info >/dev/null 2>&1 || { echo "::error::Docker daemon not reachable. Open Docker Desktop on the runner."; exit 1; }
+          [ -n "$ANTHROPIC_API_KEY" ] || echo "::warning::ANTHROPIC_API_KEY is not set; the service will run on the fallback only."
+          OWNER=$(docker ps --filter "publish=$HOST_PORT" --format '{{.Names}}' | grep -v '^munje-lens$' || true)
+          if [ -n "$OWNER" ]; then echo "::error::port $HOST_PORT is used by container $OWNER"; exit 1; fi
+          if lsof -nP -iTCP:"$HOST_PORT" -sTCP:LISTEN 2>/dev/null | grep -v -i docker | grep -q LISTEN; then
+            echo "::error::port $HOST_PORT is used by a non-Docker process (a local npm start?)"; exit 1
+          fi
+      - name: Deploy with health check and rollback
+        shell: bash
+        run: |
+          set -u
+          PREV=$(docker inspect --format '{{.Config.Image}}' munje-lens 2>/dev/null || true)
+          echo "previous image: ${PREV:-none}"
+          docker pull "$IMAGE" || { echo "::error::pull failed; the running container was left untouched"; exit 1; }
+          start() { docker run -d --name munje-lens --restart unless-stopped -p "$HOST_PORT:3000" -e ANTHROPIC_API_KEY "$1" >/dev/null; }
+          healthy() {
+            for i in $(seq 1 20); do
+              BODY=$(curl -fs "http://127.0.0.1:$HOST_PORT/health" || true)
+              if echo "$BODY" | grep -q '"status":"ok"' && echo "$BODY" | grep -q "\"version\":\"$1\""; then echo "healthy: $BODY"; return 0; fi
+              sleep 3
+            done
+            return 1
+          }
+          docker rm -f munje-lens >/dev/null 2>&1 || true
+          if start "$IMAGE" && healthy "$SHA"; then exit 0; fi
+          echo "::error::/health did not report $SHA, rolling back"
+          docker logs --tail 50 munje-lens || true
+          docker rm -f munje-lens >/dev/null 2>&1 || true
+          if [ -z "$PREV" ]; then echo "::error::no previous image to roll back to"; exit 1; fi
+          PREV_SHA=$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$PREV" | sed -n 's/^GIT_SHA=//p')
+          if start "$PREV" && healthy "$PREV_SHA"; then echo "::warning::rolled back to $PREV"; else echo "::error::rollback to $PREV also failed"; fi
+          exit 1
+
+  # 4) Same gate for the HTTPS deployment used on phones.
+  vercel:
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    env:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy to Vercel, check /health, roll back on failure
+        run: |
+          if [ -z "$VERCEL_TOKEN" ] || [ -z "$VERCEL_ORG_ID" ] || [ -z "$VERCEL_PROJECT_ID" ]; then
+            echo "::warning::Vercel secrets not set, skipping"; exit 0
+          fi
+          npx --yes vercel@latest pull --yes --environment=production --token="$VERCEL_TOKEN"
+          URL=$(npx --yes vercel@latest deploy --prod --env GIT_SHA="$GITHUB_SHA" --token="$VERCEL_TOKEN")
+          echo "deployed: $URL"
+          for i in $(seq 1 10); do
+            CODE=$(curl -s -o body.json -w '%{http_code}' "$URL/health" || true)
+            if [ "$CODE" = "401" ] || [ "$CODE" = "403" ]; then echo "::warning::deployment protection blocks /health on $URL; check it on the production domain"; exit 0; fi
+            if [ "$CODE" = "200" ] && grep -q "\"version\":\"$GITHUB_SHA\"" body.json; then cat body.json; exit 0; fi
+            sleep 3
+          done
+          echo "::error::Vercel /health failed, rolling back"
+          npx --yes vercel@latest rollback --yes --token="$VERCEL_TOKEN" || true
+          exit 1

@@ -5,5 +5,14 @@
       "maxDuration": 60
     }
   },
-  "framework": null
+  "rewrites": [
+    {
+      "source": "/health",
+      "destination": "/api/health"
+    }
+  ],
+  "framework": null,
+  "git": {
+    "deploymentEnabled": false
+  }
 }
