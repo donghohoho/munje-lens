@@ -1,5 +1,5 @@
 import {STABLE_MS,changed,crop,fingerprint} from './vision.js';
-import {remember,recall} from './history.js';
+import {remember,recall,retryDelay} from './history.js';
 const el=id=>document.getElementById(id);
 const video=document.querySelector('video'), guide=el('guide'), start=el('start'), stop=el('stop'), retry=el('retry');
 const labels={answer:'답',summary:'요약',guide:'촬영 안내'};
@@ -50,6 +50,7 @@ function signature(box){
 function tick(){
   if(pending||video.readyState<2||!video.videoWidth)return;
   const box=region(),current=signature(box),now=performance.now();
+  if(last?.retryAt&&now>=last.retryAt)last=null;
   if(changed(anchor,current)){
     if(anchor && !missedFrame){missedFrame=true;return;}
     missedFrame=false;
@@ -77,6 +78,7 @@ async function analyze(box,frame){
     const data=await response.json();if(!response.ok)throw Error(data.error||'잠시 후 다시 시도해 주세요.');
     if(data.source==='fallback'){const saved=recall(history,frame);entry.data=saved?{...saved,cached:true}:data;}
     else{history=remember(history,frame,data);entry.data=data;}
+    const delay=retryDelay(entry.data);if(delay!==null)entry.retryAt=performance.now()+delay;
   }catch(e){entry.error=e instanceof TypeError?'인터넷 연결을 확인하고 다시 시도해 주세요.':e.message;}
   finally{
     pending=false;

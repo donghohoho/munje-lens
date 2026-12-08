@@ -15,3 +15,10 @@ export function recall(history, frame, isChanged = changed) {
   }
   return null;
 }
+
+// A guide or fallback is temporary: retry the same page after a short pause instead of holding it.
+export const RETRY_MS = 3000;
+export function retryDelay(data) {
+  if (!data || data.cached) return null;
+  return data.kind === 'guide' || data.source === 'fallback' ? RETRY_MS : null;
+}
