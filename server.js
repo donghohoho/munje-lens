@@ -3,6 +3,7 @@ import http from 'node:http';
 import {readFile} from 'node:fs/promises';
 import analyze from './api/analyze.js';
 import health from './api/health.js';
+import {pathOf, readJson} from './lib/http.js';
 
 const assets = {
   '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/vision.js': ['vision.js', 'text/javascript'],
@@ -15,17 +16,26 @@ function withHelpers(res) {
   return res;
 }
 
-http.createServer(async (req, res) => {
-  const path = new URL(req.url, 'http://x').pathname;
+async function route(req, res) {
+  const path = pathOf(req.url);
   if (path === '/health') return health(req, withHelpers(res));
   if (path === '/api/analyze') {
-    let size = 0; const chunks = [];
-    for await (const chunk of req) { size += chunk.length; if (size > 3_600_000) { res.writeHead(413).end(); return; } chunks.push(chunk); }
-    try { req.body = JSON.parse(Buffer.concat(chunks).toString() || '{}'); } catch { res.writeHead(400).end(); return; }
+    if (req.method !== 'POST') { res.writeHead(405).end(); return; }
+    const parsed = await readJson(req, 3_600_000);
+    if (!parsed.ok) { res.writeHead(parsed.status, {Connection: 'close'}).end(); req.destroy(); return; }
+    req.body = parsed.body;
     return analyze(req, withHelpers(res));
   }
   const asset = Object.hasOwn(assets, path) && assets[path];
   if (!asset) { res.writeHead(404).end(); return; }
   res.setHeader('Content-Type', asset[1] + '; charset=utf-8');
   res.end(await readFile(new URL('./public/' + asset[0], import.meta.url)));
-}).listen(Number(process.env.PORT || 3000), process.env.HOST || '127.0.0.1', () => console.log('listening on port ' + (process.env.PORT || 3000)));
+}
+
+const server = http.createServer((req, res) => {
+  route(req, res).catch(() => { if (!res.headersSent) res.writeHead(500); res.end(); });
+});
+server.requestTimeout = 30_000;
+server.headersTimeout = 10_000;
+process.on('unhandledRejection', () => console.error('unhandled rejection'));
+server.listen(Number(process.env.PORT || 3000), process.env.HOST || '127.0.0.1', () => console.log('listening on port ' + (process.env.PORT || 3000)));
