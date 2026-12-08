@@ -7,7 +7,7 @@ import {pathOf, readJson} from './lib/http.js';
 
 const assets = {
   '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/vision.js': ['vision.js', 'text/javascript'],
-  '/history.js': ['history.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'],
+  '/history.js': ['history.js', 'text/javascript'], '/upload.js': ['upload.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'],
 };
 
 function withHelpers(res) {
