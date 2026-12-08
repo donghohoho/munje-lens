@@ -43,7 +43,7 @@ test('no API key gives the fallback guide with 200, not an error', async () => {
   const r = await service.handle({image: IMAGE});
   assert.equal(r.status, 200);
   assert.deepEqual(r.body, FALLBACK);
-  assert.deepEqual(FALLBACK, {kind: 'guide', titleLine: 'BROKEN ON PURPOSE (HW6 gate demo)', explanation: '', source: 'fallback'});
+  assert.deepEqual(FALLBACK, {kind: 'guide', titleLine: '잠시 후 다시 비춰 주세요', explanation: '', source: 'fallback'});
   assert.equal(metrics.fallbacks, 1);
   assert.equal(metrics.llmFailures, 1);
   assert.equal(metrics.reasons.no_key, 1);
