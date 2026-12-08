@@ -64,7 +64,9 @@ jobs:
           [ -n "$ANTHROPIC_API_KEY" ] || echo "::warning::ANTHROPIC_API_KEY is not set; the service will run on the fallback only."
           OWNER=$(docker ps --filter "publish=$HOST_PORT" --format '{{.Names}}' | grep -v '^munje-lens$' || true)
           if [ -n "$OWNER" ]; then echo "::error::port $HOST_PORT is used by container $OWNER"; exit 1; fi
-          if lsof -nP -iTCP:"$HOST_PORT" -sTCP:LISTEN 2>/dev/null | grep -v -i docker | grep -q LISTEN; then
+          # lsof cuts command names to 9 chars: Docker Desktop shows up as "com.docke".
+          if lsof -nP -iTCP:"$HOST_PORT" -sTCP:LISTEN 2>/dev/null | grep -v -i -e docke -e vpnkit | grep -q LISTEN; then
+            lsof -nP -iTCP:"$HOST_PORT" -sTCP:LISTEN || true
             echo "::error::port $HOST_PORT is used by a non-Docker process (a local npm start?)"; exit 1
           fi
       - name: Deploy with health check and rollback
