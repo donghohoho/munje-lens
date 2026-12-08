@@ -102,6 +102,8 @@ jobs:
       VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
       VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
       VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+      # Unique deployment URLs sit behind Vercel deployment protection, so check the production domain.
+      HEALTH_URL: ${{ vars.VERCEL_HEALTH_URL || 'https://munje-lens.vercel.app' }}
     steps:
       - uses: actions/checkout@v4
       - name: Deploy to Vercel, check /health, roll back on failure
@@ -113,8 +115,7 @@ jobs:
           URL=$(npx --yes vercel@latest deploy --prod --env GIT_SHA="$GITHUB_SHA" --token="$VERCEL_TOKEN")
           echo "deployed: $URL"
           for i in $(seq 1 10); do
-            CODE=$(curl -s -o body.json -w '%{http_code}' "$URL/health" || true)
-            if [ "$CODE" = "401" ] || [ "$CODE" = "403" ]; then echo "::warning::deployment protection blocks /health on $URL; check it on the production domain"; exit 0; fi
+            CODE=$(curl -s -o body.json -w '%{http_code}' "$HEALTH_URL/health" || true)
             if [ "$CODE" = "200" ] && grep -q "\"version\":\"$GITHUB_SHA\"" body.json; then cat body.json; exit 0; fi
             sleep 3
           done
