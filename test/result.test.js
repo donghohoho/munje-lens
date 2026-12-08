@@ -34,3 +34,8 @@ test('a guide always has an empty explanation', () => {
   const r = validateResult({kind: 'guide', titleLine: '조금 더 가까이 비춰 주세요', explanation: '답은 3입니다'});
   assert.deepEqual(r, {ok: true, value: {kind: 'guide', titleLine: '조금 더 가까이 비춰 주세요', explanation: ''}});
 });
+
+test('an explanation longer than 600 characters is discarded (review: correctness #6, security #5)', () => {
+  assert.deepEqual(validateResult({kind: 'answer', titleLine: '1', explanation: 'x'.repeat(601)}), {ok: false, reason: 'explanation_too_long'});
+  assert.equal(validateResult({kind: 'answer', titleLine: '1', explanation: 'x'.repeat(600)}).ok, true);
+});
